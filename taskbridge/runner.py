@@ -19,6 +19,7 @@ from .adapters import ADAPTERS
 from .procs import changed_from_commit, changed_since, create_worktree, snapshot, start_process
 
 LOG_TAIL_BYTES = 4000
+OUTPUT_LIMIT = 200_000  # characters kept in the result; the full output stays in output.txt
 
 
 def tail(path: Path, size: int = LOG_TAIL_BYTES) -> str:
@@ -90,6 +91,14 @@ def run(run_dir: Path) -> dict[str, Any]:
                 result["files_changed"] = changed_since(before, snapshot(cwd))
     except Exception as exc:  # report every setup failure as a normal failed result
         result["error"] = f"{type(exc).__name__}: {exc}"[:1000]
+    if len(result["output"]) > OUTPUT_LIMIT:
+        full = run_dir / "output.txt"
+        full.write_text(result["output"], encoding="utf-8")
+        half = OUTPUT_LIMIT // 2 - 100
+        result["output"] = (result["output"][:half] + f"\n…[{len(result['output']) - 2 * half} characters cut; "
+                            f"full output in {full}]…\n" + result["output"][-half:])
+        result["output_truncated"] = True
+        result["artifacts"].append(str(full))
     text = result["output"] or result.get("error", "") or result["status"]
     result["summary"] = text.strip().splitlines()[0][:300] if text.strip() else result["status"]
     result["log_tail"] = (tail(stderr_path, 1500) + "\n" + tail(stdout_path, 2500)).strip()

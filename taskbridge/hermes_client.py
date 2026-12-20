@@ -42,11 +42,28 @@ class Client:
             return json.loads(response.read() or b"{}")
 
 
+def start(client: Client, body: dict, wait_s: float) -> str:
+    """POST the run, retrying while the gateway restarts (e.g. after `hermes update`).
+
+    Only refusals that prove the run was not accepted are retried, so a run is never started twice."""
+    deadline = time.monotonic() + wait_s
+    while True:
+        try:
+            return client.call("POST", "/v1/runs", body)["run_id"]
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (502, 503, 504) or time.monotonic() > deadline:
+                raise
+        except urllib.error.URLError as exc:
+            if not isinstance(exc.reason, ConnectionRefusedError) or time.monotonic() > deadline:
+                raise
+        time.sleep(3)
+
+
 def main() -> int:
     spec = json.loads(sys.argv[1])
     client = Client(spec.get("url", "http://127.0.0.1:8642"), api_key(spec.get("env_file", "~/.hermes/.env")))
     body = {"input": spec["prompt"], **{k: spec[k] for k in ("model", "provider", "session_id") if spec.get(k)}}
-    run_id = client.call("POST", "/v1/runs", body)["run_id"]
+    run_id = start(client, body, float(spec.get("start_wait_s", 60)))
     print(json.dumps({"event": "started", "run_id": run_id}), flush=True)
 
     def stop(signum, frame):  # the runner gives 0.75 s before SIGKILL

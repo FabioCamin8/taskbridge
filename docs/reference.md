@@ -1,6 +1,6 @@
 # Reference
 
-Details behind the [README](../README.md).
+Details behind the [README](../taskbridge/README.md).
 
 ## Protocol
 

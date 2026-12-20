@@ -74,7 +74,7 @@ Gateway environment: `TASKBRIDGE_MCP_TOKEN`, `TASKBRIDGE_NODE_TOKEN(S)`, `TASKBR
 ## Tests
 
 ```bash
-python3 -m pytest -q tests/   # unit tests with simulated harness CLIs
+python3 -m pytest -q tests/                       # unit tests with simulated harness CLIs
 TASKBRIDGE_E2E=1 python3 -m pytest -s tests/test_taskbridge_e2e.py   # real codex/opencode/claude
 TASKBRIDGE_E2E=1 TASKBRIDGE_E2E_CONTAINER=taskbridge TASKBRIDGE_E2E_PORT=8787 \
   python3 -m pytest -s tests/test_taskbridge_e2e.py                  # against the gateway container

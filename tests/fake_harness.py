@@ -2,7 +2,8 @@
 """Simulated codex / claude / opencode CLI for TaskBridge tests (dispatches on argv[0]).
 
 Prompt markers: SLEEP=<s> sleeps, WRITE=<file> creates a file in cwd, FAIL exits 3,
-QUOTA_ON=<cli,...> / AUTH_ON=<cli,...> fail only on those CLIs.
+QUOTA_ON=<cli,...> / AUTH_ON=<cli,...> fail only on those CLIs, SPAWN starts a grandchild (subagent),
+BIG=<n> prefixes n bytes to the reply, BINARY writes raw bytes, ASK reads stdin.
 Every run appends its pid to $FAKE_PID_FILE so tests can verify termination.
 """
 
@@ -87,6 +88,19 @@ prompt = args[-1].removeprefix("--print=")
 if os.environ.get("FAKE_PID_FILE"):
     with open(os.environ["FAKE_PID_FILE"], "a") as handle:
         handle.write(f"{os.getpid()}\n")
+if "SPAWN" in prompt.split("[TaskBridge context")[0]:  # a subagent: grandchild in the same process group
+    import subprocess
+    child = subprocess.Popen(["sleep", "120"])
+    if os.environ.get("FAKE_PID_FILE"):
+        with open(os.environ["FAKE_PID_FILE"], "a") as handle:
+            handle.write(f"{child.pid}\n")
+match = re.search(r"BIG=(\d+)", prompt)
+big = "x" * int(match.group(1)) if match else ""
+if "BINARY" in prompt.split("[TaskBridge context")[0]:
+    sys.stdout.flush()
+    os.write(1, bytes(range(256)) + b"\n")
+if "ASK" in prompt.split("[TaskBridge context")[0]:
+    input("Continue? [y/N] ")  # stdin is closed: EOFError, exit 1
 match = re.search(r"SLEEP=(\d+(?:\.\d+)?)", prompt)
 if match:
     time.sleep(float(match.group(1)))
@@ -107,7 +121,7 @@ if "QUOTA" in prompt.split("[TaskBridge context")[0] and "QUOTA_ON=" not in prom
 if "FAIL" in prompt.split("[TaskBridge context")[0]:
     print("boom", file=sys.stderr)
     sys.exit(3)
-reply = "DONE " + json.dumps({"argv": args[:-1], "env_task": os.environ.get("TASKBRIDGE_TASK_ID"),
+reply = big + "DONE " + json.dumps({"argv": args[:-1], "env_task": os.environ.get("TASKBRIDGE_TASK_ID"),
                               "node_token": os.environ.get("TASKBRIDGE_NODE_TOKEN"),
                               "cwd": os.getcwd()})
 

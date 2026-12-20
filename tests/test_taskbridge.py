@@ -111,7 +111,7 @@ class TaskBridgeTest(unittest.TestCase):
                      "poll_hold_s": 1, "update_check_s": 0, "targets": targets or {
                          "codex": {"cwd": str(self.repo)}, "claude": {"cwd": str(self.repo)},
                          "opencode": {"cwd": str(self.repo)},
-                         "codex2": {"adapter": "codex", "task_defaults": {"model": "gpt-test", "effort": "high",
+                         "codex2": {"adapter": "codex", "concurrency": 2, "task_defaults": {"model": "gpt-test", "effort": "high",
                                                                            "callers": {"webclient": {"effort": "low"}}}},
                          "dsh": {"cwd": str(self.repo)}, "agy": {"cwd": str(self.repo)},
                          "codex3": {"adapter": "codex", "routing": {"cost": "subscription", "quality": 0.9}}}})
@@ -360,6 +360,82 @@ class TaskBridgeTest(unittest.TestCase):
         self.assertIn("agent/codex: 1.0.0 -> 1.1.0 (npm, update available)", listing["updates"])
         self.assertEqual({t["target"]: t for t in listing["targets"]}["codex"]["catalog"]["install"], record)
 
+    # --- robustness (spec "Verifiche di robustezza") -----------------------------------------
+
+    def _wait_all(self, ids, limit=30):
+        deadline = time.time() + limit
+        while time.time() < deadline:
+            tasks = [self.mcp.call("get_task", task_id=i) for i in ids]
+            if all(t["status"] not in ("queued", "running") for t in tasks):
+                return tasks
+            time.sleep(0.2)
+        raise AssertionError([t["status"] for t in tasks])
+
+    def test_queue_order_and_concurrency(self):
+        ids = [self.mcp.call("submit_task", target="codex", prompt=f"SLEEP=0.5 n{i}")["task_id"] for i in range(3)]
+        tasks = self._wait_all(ids)
+        self.assertEqual([t["status"] for t in tasks], ["succeeded"] * 3)
+        starts = [t["started_at"] for t in tasks]
+        self.assertEqual(starts, sorted(starts))  # FIFO on a concurrency-1 target
+        ids = [self.mcp.call("submit_task", target="codex2", prompt="SLEEP=2")["task_id"] for _ in range(3)]
+        deadline, peak = time.time() + 10, 0
+        while time.time() < deadline and peak < 2:
+            peak = max(peak, sum(self.mcp.call("get_task", task_id=i)["status"] == "running" for i in ids))
+            time.sleep(0.1)
+        self.assertEqual(peak, 2)
+        self.assertEqual({t["status"] for t in self._wait_all(ids)}, {"succeeded"})
+
+    def test_parallel_isolated_tasks_do_not_interfere(self):
+        ids = [self.mcp.call("submit_task", target=t, prompt=f"SLEEP=0.5 WRITE={t}.txt", isolate=True)["task_id"]
+               for t in ("codex", "claude", "opencode")]
+        tasks = self._wait_all(ids)
+        for target, task in zip(("codex", "claude", "opencode"), tasks):
+            self.assertEqual(task["status"], "succeeded", task)
+            self.assertEqual(task["result"]["files_changed"], [f"{target}.txt"])
+        self.assertEqual(len({t["result"]["worktree"]["path"] for t in tasks}), 3)
+        self.assertFalse(any((self.repo / f"{t}.txt").exists() for t in ("codex", "claude", "opencode")))
+
+    def test_child_timeout_does_not_block_parent_and_busy_target_is_avoided(self):
+        parent = self.mcp.call("submit_task", target="opencode", prompt="SLEEP=3")["task_id"]
+        child = self.mcp.run(target="codex", prompt="SLEEP=30", timeout_s=1, parent_task_id=parent)
+        self.assertEqual(child["status"], "timed_out")
+        self.assertEqual(self._wait_all([parent])[0]["status"], "succeeded")
+        busy = self.mcp.call("submit_task", target="codex3", prompt="SLEEP=3")["task_id"]
+        time.sleep(0.5)
+        routed = self.mcp.call("submit_task", model="gpt-test", prefer="score", prompt="x")
+        self.assertNotEqual(routed["target"], "codex3")  # free slots weigh in the score
+        self._wait_all([busy, routed["task_id"]])
+
+    def _pids(self):
+        return [int(p) for p in self.pid_file.read_text().split()] if self.pid_file.exists() else []
+
+    def test_subagents_leave_no_orphans(self):
+        task = self.mcp.run(target="claude", prompt="SPAWN")
+        self.assertEqual(task["status"], "succeeded")
+        time.sleep(0.5)
+        self.assertEqual([p for p in self._pids() if pid_alive(p)], [])  # leftover group killed at exit
+        self.pid_file.unlink()
+        task_id = self.mcp.call("submit_task", target="codex", prompt="SPAWN SLEEP=60")["task_id"]
+        deadline = time.time() + 10
+        while time.time() < deadline and len(self._pids()) < 2:
+            time.sleep(0.1)
+        self.assertTrue(all(pid_alive(p) for p in self._pids()))
+        self.assertEqual(self.mcp.call("cancel_task", task_id=task_id)["status"], "cancelled")
+        time.sleep(0.5)
+        self.assertEqual([p for p in self._pids() if pid_alive(p)], [])
+
+    def test_huge_binary_and_interactive_output(self):
+        big = self.mcp.run(target="claude", prompt="BIG=3000000")
+        self.assertEqual(big["status"], "succeeded")
+        self.assertLessEqual(len(big["result"]["output"]), 200_000)
+        self.assertTrue(big["result"].get("output_truncated"))
+        binary = self.mcp.run(target="opencode", prompt="BINARY")
+        self.assertEqual(binary["status"], "succeeded", binary)
+        started = time.time()
+        ask = self.mcp.run(target="codex", prompt="ASK", timeout_s=30)
+        self.assertEqual(ask["status"], "failed")
+        self.assertLess(time.time() - started, 15)  # stdin is closed: no hang until the timeout
+
     # --- phase 3: fallback, accounting, caps, capability diff -------------------------------
 
     def test_fallback_on_quota_moves_to_another_harness(self):
@@ -499,6 +575,11 @@ class TaskBridgeTest(unittest.TestCase):
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}")
                 calls.append(("POST", self.path, body))
+                if self.path == "/v1/runs" and not state.get("restarted"):  # gateway still restarting
+                    state["restarted"] = True
+                    self.send_response(503)
+                    self.end_headers()
+                    return
                 if self.path.endswith("/approval"):
                     state["status"] = "completed"
                 self.reply({"run_id": "run_1", "status": "started"})
@@ -521,7 +602,9 @@ class TaskBridgeTest(unittest.TestCase):
         task = self.mcp.run(target="hermes", prompt="hi", model="openai-codex/gpt-x", session_id="sess_0")
         self.assertEqual((task["status"], task["result"]["output"], task["result"]["session_id"]),
                          ("succeeded", "HERMES DONE", "sess_1"), task)
-        run = next(c for c in calls if c[:2] == ("POST", "/v1/runs"))[2]
+        runs = [c[2] for c in calls if c[:2] == ("POST", "/v1/runs")]
+        self.assertEqual(len(runs), 2)  # one 503 during restart, then started once
+        run = runs[-1]
         self.assertEqual((run["model"], run["provider"], run["session_id"]), ("gpt-x", "openai-codex", "sess_0"))
         self.assertIn(("POST", "/v1/runs/run_1/approval", {"choice": "session", "all": True}), calls)
         self.assertTrue(all(c[2] == "Bearer k3y" for c in calls if c[0] == "GET"))
