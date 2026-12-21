@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import updates, usage
+from . import memsync, updates, usage
 from .adapters import discover
 from .runner import tail
 
@@ -51,6 +51,9 @@ class Node:
         self.update_period = float(config.get("update_check_s", 43200))  # 0 = off; check only, never installs
         self.updates: dict[str, dict[str, Any]] = {}
         self.updates_due = time.time() + 60 if self.update_period > 0 else float("inf")
+        self.memsync = memsync.MemSync(config["memsync"], self.name, self.data_root) if config.get("memsync") else None
+        self.memsync_period = float((config.get("memsync") or {}).get("interval_s", 1800))
+        self.memsync_due = time.time() + 120 if self.memsync else float("inf")
 
     def _accounts(self, name: str) -> dict[str, str]:
         settings = self.targets[name]
@@ -86,6 +89,12 @@ class Node:
             log.info("updates %s: %s %s -> %s (%s)", name, record.get("method"), record.get("installed"),
                      record.get("latest"), record["status"])
         self._push_usage()
+
+    def sync_memory(self) -> None:
+        try:
+            log.info("memsync: %s", self.memsync.run())
+        except Exception:  # never let a memory sync failure touch task handling
+            log.exception("memsync failed")
 
     def note_quota_error(self, task: dict[str, Any], result: dict[str, Any]) -> None:
         if result.get("status") == "succeeded" or not usage.QUOTA_ERROR.search(
@@ -210,6 +219,9 @@ class Node:
             if self.updates_due <= time.time():
                 self.updates_due = time.time() + self.update_period
                 threading.Thread(target=self.check_updates, daemon=True).start()
+            if self.memsync_due <= time.time():
+                self.memsync_due = time.time() + self.memsync_period
+                threading.Thread(target=self.sync_memory, daemon=True).start()
             try:
                 self.poll_once()
             except urllib.error.HTTPError as exc:
