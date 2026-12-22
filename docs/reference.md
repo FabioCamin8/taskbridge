@@ -28,7 +28,12 @@ which the Cloudflare portal requires). The portal tries 2026-07-28 first.
 
 States: `queued → running → succeeded | failed | cancelled | timed_out`.
 Result: `status, summary, output, files_changed, artifacts, exit_code,
-session_id, usage, log_tail` (+ `cwd`, `worktree` when isolated, `error`).
+session_id, usage, log_tail` (+ `cwd`, `worktree` when isolated, `error`, `denied`).
+
+`denied` lists the tool calls Claude Code refused (`tool`, `input` cut at 500 characters); the `summary` ends with
+their count. A denied call does not fail the task: Claude skips it and goes on, so check `denied` even when the status
+is `succeeded`. It happens even with approvals bypassed, e.g. when removing a top-level directory. Other harnesses do
+not report it.
 
 Tasks run with every approval bypassed (`--dangerously-bypass-approvals-and-sandbox`,
 `--auto`, `--permission-mode bypassPermissions`): permissions are out of

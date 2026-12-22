@@ -74,6 +74,8 @@ def run(run_dir: Path) -> dict[str, Any]:
         stdout, stderr = tail(stdout_path, 4 * 1024 * 1024), tail(stderr_path, 1024 * 1024)
         parsed = adapter["parse"](stdout, stderr, run_dir)
         result.update(output=parsed["output"], session_id=parsed["session_id"], usage=parsed["usage"])
+        if parsed.get("denied"):
+            result["denied"] = parsed["denied"]
         result["exit_code"] = code if code is not None else (124 if timed_out else None)
         if result["status"] != "cancelled":
             if timed_out:
@@ -101,6 +103,8 @@ def run(run_dir: Path) -> dict[str, Any]:
         result["artifacts"].append(str(full))
     text = result["output"] or result.get("error", "") or result["status"]
     result["summary"] = text.strip().splitlines()[0][:300] if text.strip() else result["status"]
+    if result.get("denied"):
+        result["summary"] += f" [{len(result['denied'])} tool call(s) denied]"
     result["log_tail"] = (tail(stderr_path, 1500) + "\n" + tail(stdout_path, 2500)).strip()
     result["duration_s"] = round(time.monotonic() - started, 1)
     return result

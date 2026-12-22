@@ -144,6 +144,11 @@ class TaskBridgeTest(unittest.TestCase):
         argv = json.loads(task["result"]["output"][5:])["argv"]
         self.assertIn("bypassPermissions", argv)
         self.assertEqual(argv[argv.index("--model") + 1], "opus")
+        self.assertNotIn("denied", task["result"])
+        denied = self.mcp.run(target="claude", prompt="DENY")
+        self.assertEqual(denied["status"], "succeeded")
+        self.assertEqual(denied["result"]["denied"], [{"tool": "Bash", "input": '{"command": "rmdir /x"}'}])
+        self.assertTrue(denied["result"]["summary"].endswith("[1 tool call(s) denied]"))
         failed = self.mcp.run(target="claude", prompt="please FAIL")
         self.assertEqual(failed["status"], "failed")
         self.assertIn("boom", failed["result"]["log_tail"])

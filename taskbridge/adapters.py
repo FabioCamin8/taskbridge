@@ -148,6 +148,9 @@ def claude_parse(stdout: str, stderr: str, run_dir: Path) -> dict[str, Any]:
     parsed["output"] = result.get("result") or ""
     parsed["session_id"] = result.get("session_id", "")
     parsed["usage"] = {**(result.get("usage") or {}), "total_cost_usd": result.get("total_cost_usd")}
+    # Claude Code skips a denied tool call and still ends with success
+    parsed["denied"] = [{"tool": d.get("tool_name", ""), "input": json.dumps(d.get("tool_input"), ensure_ascii=False)[:500]}
+                        for d in result.get("permission_denials") or []]
     if result.get("is_error"):
         parsed["error"] = str(result.get("result") or result.get("subtype") or "Claude Code reported an error")[:500]
     return parsed

@@ -3,7 +3,8 @@
 
 Prompt markers: SLEEP=<s> sleeps, WRITE=<file> creates a file in cwd, FAIL exits 3,
 QUOTA_ON=<cli,...> / AUTH_ON=<cli,...> fail only on those CLIs, SPAWN starts a grandchild (subagent),
-BIG=<n> prefixes n bytes to the reply, BINARY writes raw bytes, ASK reads stdin.
+BIG=<n> prefixes n bytes to the reply, BINARY writes raw bytes, ASK reads stdin,
+DENY reports a denied tool call (claude).
 Every run appends its pid to $FAKE_PID_FILE so tests can verify termination.
 """
 
@@ -135,7 +136,8 @@ if name == "codex":
 elif name == "claude":
     print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": reply,
                       "session_id": option("--resume") or "claude-session-1", "usage": {"output_tokens": 2},
-                      "total_cost_usd": 0.01}))
+                      "total_cost_usd": 0.01, "permission_denials": [
+                          {"tool_name": "Bash", "tool_use_id": "t1", "tool_input": {"command": "rmdir /x"}}] if "DENY" in prompt else []}))
 elif name == "dsh":
     session = option("--session-id") or "session-new"
     patch = open(option("--patch")).read() if "--patch" in args else ""
