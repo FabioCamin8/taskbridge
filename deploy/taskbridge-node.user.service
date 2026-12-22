@@ -1,4 +1,4 @@
-# User unit for a node running as a non-root user (e.g. next to a Hermes gateway).
+# User unit for a node running as a non-root user (required for the claude target; also e.g. next to a Hermes gateway).
 # Install: ~/.config/systemd/user/taskbridge-node.service; `loginctl enable-linger <user>` keeps it running.
 [Unit]
 Description=TaskBridge node (outbound connection to the gateway)
@@ -10,6 +10,8 @@ ExecStart=%h/.local/share/taskbridge/app/bin/taskbridge node --config %h/.config
 EnvironmentFile=%h/.config/taskbridge/tokens.env
 Restart=always
 RestartSec=5
+# Harness CLIs live in user paths; the default user-manager PATH does not include them.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 
 [Install]
 WantedBy=default.target

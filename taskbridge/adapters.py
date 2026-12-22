@@ -10,12 +10,14 @@ import json
 import os
 import subprocess
 import sys
+import time
 import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
 DISCOVERY_TIMEOUT = 120
+OPENCODE_EMPTY_RETRIES, OPENCODE_EMPTY_DELAY = 5, 3.0
 
 
 def _now() -> str:
@@ -227,8 +229,14 @@ def _opencode_api(operation: str, settings: dict[str, Any]) -> Any:
 
 
 def opencode_discover(settings: dict[str, Any]) -> dict[str, Any]:
+    # A freshly booted service location answers [] until its providers load (~4 s), so retry a cold start briefly.
+    for attempt in range(OPENCODE_EMPTY_RETRIES + 1):
+        listed = _opencode_api("model.list", settings)
+        if listed or attempt == OPENCODE_EMPTY_RETRIES:
+            break
+        time.sleep(OPENCODE_EMPTY_DELAY)
     models = []
-    for model in _opencode_api("model.list", settings):
+    for model in listed:
         if model.get("enabled") is False:
             continue
         models.append({"id": f"{model['providerID']}/{model['id']}",

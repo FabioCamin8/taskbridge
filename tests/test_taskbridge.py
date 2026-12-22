@@ -627,6 +627,15 @@ class TaskBridgeTest(unittest.TestCase):
         self.assertTrue(first["stale"])
         self.assertEqual(first["models"][0]["efforts"], [])
 
+    def test_opencode_cold_start_empty_list_is_retried(self):
+        model = {"providerID": "prov", "id": "m", "variants": []}
+        answers = {"model.list": [[], [], [model]], "model.default": [None]}
+        with patch.object(adapters, "_opencode_api", lambda op, _s: answers[op].pop(0)), \
+             patch.object(adapters.time, "sleep") as sleep:
+            catalog = adapters.opencode_discover({})
+        self.assertEqual([m["id"] for m in catalog["models"]], ["prov/m"])
+        self.assertEqual(sleep.call_count, 2)
+
     def test_discover_never_raises(self):
         catalog = adapters.discover("codex", {"adapter": "missing-adapter"})
         self.assertTrue(catalog["stale"])

@@ -22,7 +22,8 @@ node (one per host, no listening port) ── adapters ── codex | claude | o
 - **Optional**: Telegram notice when a task ends, per-caller defaults, several nodes over a VPN.
 
 Python 3.11+, standard library only. Tasks run with the harness's own config and logins, approvals bypassed:
-run nodes only on hosts and accounts you trust.
+run nodes only on hosts and accounts you trust. The `claude` target needs a non-root node: Claude Code refuses to
+bypass approvals as root ([details](docs/deployment.md#node)).
 
 ## Quick start
 

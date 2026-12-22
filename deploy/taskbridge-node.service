@@ -1,4 +1,6 @@
 # Example system unit for a TaskBridge node whose harnesses run as root.
+# Not for the claude target: Claude Code refuses bypassPermissions as root. Serve it from a second node
+# owned by a non-root user (taskbridge-node.user.service, docs/deployment.md).
 [Unit]
 Description=TaskBridge node (outbound connection to the gateway)
 After=network-online.target

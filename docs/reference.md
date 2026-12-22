@@ -32,7 +32,8 @@ session_id, usage, log_tail` (+ `cwd`, `worktree` when isolated, `error`).
 
 Tasks run with every approval bypassed (`--dangerously-bypass-approvals-and-sandbox`,
 `--auto`, `--permission-mode bypassPermissions`): permissions are out of
-scope by decision. `isolate=true` runs in a fresh worktree of `cwd`
+scope by decision. Claude Code refuses this mode as root: run its node as a
+non-root user ([deployment.md](deployment.md#node)). `isolate=true` runs in a fresh worktree of `cwd`
 (must be a git repo) under the node's data root.
 
 ## Chains and the anti-loop guard
